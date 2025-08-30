@@ -8,6 +8,12 @@ build:
 	@echo "Building Jetstream Go binary..."
 	$(GO_CMD_W_CGO) build -o jetstream cmd/jetstream/*.go
 
+.PHONY: update
+update: ## Update all dependencies
+	go get -u -t ./...
+	go mod tidy
+	go mod verify
+
 # Run Jetstream
 .PHONY: run
 run: .env
