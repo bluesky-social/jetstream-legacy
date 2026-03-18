@@ -95,9 +95,9 @@ func (c *Consumer) PersistEvent(ctx context.Context, evt *models.Event, asJSON, 
 	// {{event_time_us}}_{{repo}}_{{collection}}
 	var key []byte
 	if evt.Kind == models.EventKindCommit && evt.Commit != nil {
-		key = []byte(fmt.Sprintf("%d_%s_%s", evt.TimeUS, evt.Did, evt.Commit.Collection))
+		key = fmt.Appendf(nil, "%d_%s_%s", evt.TimeUS, evt.Did, evt.Commit.Collection)
 	} else {
-		key = []byte(fmt.Sprintf("%d_%s", evt.TimeUS, evt.Did))
+		key = fmt.Appendf(nil, "%d_%s", evt.TimeUS, evt.Did)
 	}
 
 	// Write the uncompressed event to the uncompressed DB
@@ -125,7 +125,7 @@ func (c *Consumer) TrimEvents(ctx context.Context) error {
 	// Keys are stored as strings of the event time in microseconds
 	// We can range delete events older than the event TTL
 	trimUntil := time.Now().Add(-c.EventTTL).UnixMicro()
-	trimKey := []byte(fmt.Sprintf("%d", trimUntil))
+	trimKey := fmt.Appendf(nil, "%d", trimUntil)
 
 	// Delete all numeric keys older than the trim key
 	err := c.UncompressedDB.DeleteRange([]byte("0"), trimKey, pebble.Sync)
@@ -161,7 +161,7 @@ func (c *Consumer) ReplayEvents(ctx context.Context, compressed bool, cursor int
 	var err error
 
 	iterOptions := &pebble.IterOptions{
-		LowerBound: []byte(fmt.Sprintf("%d", cursor)),
+		LowerBound: fmt.Appendf(nil, "%d", cursor),
 		UpperBound: finalKey,
 	}
 

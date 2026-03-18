@@ -347,6 +347,8 @@ func Jetstream(cctx *cli.Context) error {
 		log.Info("shutting down on liveness kill")
 	case <-eventsKill:
 		log.Info("shutting down on events kill")
+	case <-c.SequencerDone():
+		log.Error("sequencer died unexpectedly, shutting down")
 	}
 
 	log.Info("shutting down, waiting for workers to clean up...")
@@ -357,42 +359,20 @@ func Jetstream(cctx *cli.Context) error {
 	close(shutdownEcho)
 	close(shutdownMetrics)
 
-	shutdownTimeout := time.After(10 * time.Second)
-
-	select {
-	case <-repoStreamShutdown:
-		log.Info("Repo stream shutdown completed")
-	case <-shutdownTimeout:
-		log.Warn("Shutdown timeout reached for repo stream")
+	waitWithTimeout := func(name string, ch <-chan struct{}, timeout time.Duration) {
+		select {
+		case <-ch:
+			log.Info(name + " shutdown completed")
+		case <-time.After(timeout):
+			log.Warn(name + " shutdown timed out")
+		}
 	}
 
-	select {
-	case <-livenessCheckerShutdown:
-		log.Info("Liveness checker shutdown completed")
-	case <-shutdownTimeout:
-		log.Warn("Shutdown timeout reached for liveness checker")
-	}
-
-	select {
-	case <-cursorManagerShutdown:
-		log.Info("Cursor manager shutdown completed")
-	case <-shutdownTimeout:
-		log.Warn("Shutdown timeout reached for cursor manager")
-	}
-
-	select {
-	case <-echoShutdown:
-		log.Info("Echo shutdown completed")
-	case <-shutdownTimeout:
-		log.Warn("Shutdown timeout reached for echo server")
-	}
-
-	select {
-	case <-metricsShutdown:
-		log.Info("Metrics shutdown completed")
-	case <-shutdownTimeout:
-		log.Warn("Shutdown timeout reached for metrics server")
-	}
+	waitWithTimeout("Repo stream", repoStreamShutdown, 10*time.Second)
+	waitWithTimeout("Liveness checker", livenessCheckerShutdown, 5*time.Second)
+	waitWithTimeout("Cursor manager", cursorManagerShutdown, 5*time.Second)
+	waitWithTimeout("Echo server", echoShutdown, 10*time.Second)
+	waitWithTimeout("Metrics server", metricsShutdown, 5*time.Second)
 
 	c.Shutdown()
 

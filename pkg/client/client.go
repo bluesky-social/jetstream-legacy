@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/bluesky-social/jetstream/pkg/models"
 	"github.com/goccy/go-json"
@@ -84,7 +85,8 @@ func (c *Client) ConnectAndRead(ctx context.Context, cursor *int64) error {
 		header.Add(k, v)
 	}
 
-	fullURL := c.config.WebsocketURL
+	var fullURL strings.Builder
+	fullURL.WriteString(c.config.WebsocketURL)
 	params := []string{}
 	if cursor != nil {
 		params = append(params, fmt.Sprintf("cursor=%d", *cursor))
@@ -103,13 +105,13 @@ func (c *Client) ConnectAndRead(ctx context.Context, cursor *int64) error {
 	}
 
 	if len(params) > 0 {
-		fullURL += "?" + params[0]
+		fullURL.WriteString("?" + params[0])
 		for _, p := range params[1:] {
-			fullURL += "&" + p
+			fullURL.WriteString("&" + p)
 		}
 	}
 
-	u, err := url.Parse(fullURL)
+	u, err := url.Parse(fullURL.String())
 	if err != nil {
 		return fmt.Errorf("failed to parse connection url %q: %w", c.config.WebsocketURL, err)
 	}

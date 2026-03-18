@@ -110,7 +110,9 @@ func emitToSubscriber(ctx context.Context, log *slog.Logger, sub *Subscriber, ti
 
 			// Tearing down a subscriber can block, so do it in a goroutine
 			go func() {
+				sub.lk.Lock()
 				sub.tearingDown = true
+				sub.lk.Unlock()
 				// Don't send a close message cause they won't get it (the socket is backed up)
 				err := sub.ws.Close()
 				if err != nil {
@@ -229,6 +231,7 @@ func (s *Server) AddSubscriber(ws *websocket.Conn, realIP string, opts *Subscrib
 
 	s.Subscribers[s.nextSub] = &sub
 	s.nextSub++
+	s.ipSubCount[realIP]++
 
 	subscribersConnected.WithLabelValues(realIP).Inc()
 
@@ -249,9 +252,20 @@ func (s *Server) RemoveSubscriber(num int64) {
 	s.lk.Lock()
 	defer s.lk.Unlock()
 
-	slog.Info("removing subscriber", "id", num, "real_ip", s.Subscribers[num].realIP)
+	sub, ok := s.Subscribers[num]
+	if !ok {
+		return
+	}
 
-	subscribersConnected.WithLabelValues(s.Subscribers[num].realIP).Dec()
+	slog.Info("removing subscriber", "id", num, "real_ip", sub.realIP)
+
+	subscribersConnected.WithLabelValues(sub.realIP).Dec()
+
+	s.ipSubCount[sub.realIP]--
+	if s.ipSubCount[sub.realIP] <= 0 {
+		delete(s.perIPLimiters, sub.realIP)
+		delete(s.ipSubCount, sub.realIP)
+	}
 
 	delete(s.Subscribers, num)
 }

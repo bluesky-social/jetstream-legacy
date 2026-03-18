@@ -36,6 +36,7 @@ type Consumer struct {
 	clock             *monotonic.Clock
 	buf               chan *models.Event
 	sequencerShutdown chan chan struct{}
+	sequencerDone     chan struct{} // closed when the sequencer goroutine exits
 
 	sequenced prometheus.Counter
 	persisted prometheus.Counter
@@ -92,6 +93,7 @@ func NewConsumer(
 		clock:             clock,
 		buf:               make(chan *models.Event, 10_000),
 		sequencerShutdown: make(chan chan struct{}),
+		sequencerDone:     make(chan struct{}),
 
 		sequenced: eventsSequencedCounter.WithLabelValues(socketURL),
 		persisted: eventsPersistedCounter.WithLabelValues(socketURL),
@@ -216,8 +218,13 @@ func (c *Consumer) HandleRepoCommit(ctx context.Context, evt *comatproto.SyncSub
 	lastEvtCreatedEvtProcessedGapGauge.WithLabelValues(c.SocketURL).Set(float64(processedAt.Sub(evtCreatedAt).Seconds()))
 
 	for _, op := range evt.Ops {
-		collection := strings.Split(op.Path, "/")[0]
-		rkey := strings.Split(op.Path, "/")[1]
+		parts := strings.SplitN(op.Path, "/", 2)
+		if len(parts) < 2 {
+			log.Error("skipping op with malformed path", "path", op.Path)
+			continue
+		}
+		collection := parts[0]
+		rkey := parts[1]
 
 		ek := repomgr.EventKind(op.Action)
 		log = log.With("action", op.Action, "collection", collection)
@@ -338,6 +345,8 @@ func (c *Consumer) RunSequencer(ctx context.Context) error {
 	log := c.logger.With("component", "sequencer")
 
 	go func() {
+		defer close(c.sequencerDone)
+
 		for {
 			select {
 			case <-ctx.Done():
@@ -355,7 +364,7 @@ func (c *Consumer) RunSequencer(ctx context.Context) error {
 				// Serialize the event as JSON
 				asJSON, err := json.Marshal(e)
 				if err != nil {
-					log.Error("failed to marshal event", "error", err)
+					log.Error("failed to marshal event, sequencer exiting", "error", err)
 					return
 				}
 
@@ -364,7 +373,7 @@ func (c *Consumer) RunSequencer(ctx context.Context) error {
 
 				// Persist the event to the uncompressed and compressed DBs
 				if err := c.PersistEvent(ctx, e, asJSON, compBytes); err != nil {
-					log.Error("failed to persist event", "error", err)
+					log.Error("failed to persist event, sequencer exiting", "error", err)
 					return
 				}
 				c.persisted.Inc()
@@ -381,15 +390,34 @@ func (c *Consumer) RunSequencer(ctx context.Context) error {
 	return nil
 }
 
+// SequencerDone returns a channel that is closed when the sequencer exits.
+func (c *Consumer) SequencerDone() <-chan struct{} {
+	return c.sequencerDone
+}
+
 func (c *Consumer) Shutdown() {
+	// If the sequencer already exited, don't block trying to send.
+	select {
+	case <-c.sequencerDone:
+		c.logger.Info("sequencer already exited")
+		return
+	default:
+	}
+
 	shutdownTimeout := time.After(10 * time.Second)
 	shutdown := make(chan struct{})
-	c.sequencerShutdown <- shutdown
-
 	select {
+	case c.sequencerShutdown <- shutdown:
+		// Signal sent, wait for completion.
+		select {
+		case <-shutdownTimeout:
+			c.logger.Warn("sequencer shutdown timed out")
+		case <-shutdown:
+			c.logger.Info("sequencer shutdown complete")
+		}
+	case <-c.sequencerDone:
+		c.logger.Info("sequencer exited while waiting to send shutdown signal")
 	case <-shutdownTimeout:
-		c.logger.Warn("sequencer shutdown timed out")
-	case <-shutdown:
-		c.logger.Info("sequencer shutdown complete")
+		c.logger.Warn("sequencer shutdown timed out waiting to send signal")
 	}
 }

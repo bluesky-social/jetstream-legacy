@@ -54,7 +54,7 @@ func NewScheduler(numWorkers int, ident string, logger *slog.Logger, handleEvent
 	}
 
 	p.wg.Add(numWorkers)
-	for i := 0; i < numWorkers; i++ {
+	for range numWorkers {
 		go p.worker()
 	}
 

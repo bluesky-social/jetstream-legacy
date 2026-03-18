@@ -29,6 +29,7 @@ type Server struct {
 	subOutboxSize int64
 	seq           int64
 	perIPLimiters map[string]*rate.Limiter
+	ipSubCount    map[string]int
 }
 
 var upgrader = websocket.Upgrader{
@@ -47,6 +48,7 @@ func NewServer(maxSubRate float64, subOutboxSize int64) (*Server, error) {
 		maxSubRate:    maxSubRate,
 		subOutboxSize: subOutboxSize,
 		perIPLimiters: make(map[string]*rate.Limiter),
+		ipSubCount:    make(map[string]int),
 	}
 
 	return &s, nil
@@ -56,6 +58,16 @@ func (s *Server) GetSeq() int64 {
 	s.lk.RLock()
 	defer s.lk.RUnlock()
 	return s.seq
+}
+
+// SubsLk returns the subscriber read-write lock for external callers (e.g., tests).
+func (s *Server) SubsLk() *sync.RWMutex {
+	return &s.lk
+}
+
+// GetSubscribers returns the subscriber map. Caller must hold SubsLk.
+func (s *Server) GetSubscribers() map[int64]*Subscriber {
+	return s.Subscribers
 }
 
 func (s *Server) SetSeq(seq int64) {
@@ -221,6 +233,8 @@ func (s *Server) HandleSubscribe(c echo.Context) error {
 		go func() {
 			for {
 				lastSeq, err := s.Consumer.ReplayEvents(ctx, sub.compress, *sub.cursor, playbackRateLimit, func(ctx context.Context, timeUS int64, did, collection string, getEventBytes func() []byte) error {
+					sub.lk.Lock()
+					defer sub.lk.Unlock()
 					return emitToSubscriber(ctx, log, sub, timeUS, did, collection, true, getEventBytes)
 				})
 				if err != nil {
@@ -229,6 +243,13 @@ func (s *Server) HandleSubscribe(c echo.Context) error {
 					cancel()
 					return
 				}
+
+				// If replay returned no events, there's nothing to catch up on
+				if lastSeq == 0 {
+					log.Info("no events found during replay, starting live tail")
+					break
+				}
+
 				serverLastSeq := s.GetSeq()
 				log.Info("finished replaying events", "replay_last_time", time.UnixMicro(lastSeq), "server_last_time", time.UnixMicro(serverLastSeq))
 
