@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	comatproto "github.com/bluesky-social/indigo/api/atproto"
@@ -36,6 +37,14 @@ type Consumer struct {
 	clock             *monotonic.Clock
 	buf               chan *models.Event
 	sequencerShutdown chan chan struct{}
+
+	// replayCtx is cancelled on Shutdown to signal in-flight ReplayEvents
+	// goroutines to stop iterating before the underlying pebble DBs are
+	// closed. replays tracks those goroutines so Shutdown can wait for
+	// them to release their iterators before the caller closes the DBs.
+	replayCtx    context.Context
+	replayCancel context.CancelFunc
+	replays      sync.WaitGroup
 
 	sequenced prometheus.Counter
 	persisted prometheus.Counter
@@ -78,6 +87,8 @@ func NewConsumer(
 		return nil, fmt.Errorf("failed to create zstd encoder: %w", err)
 	}
 
+	replayCtx, replayCancel := context.WithCancel(context.Background())
+
 	c := Consumer{
 		SocketURL: socketURL,
 		Progress: &Progress{
@@ -92,6 +103,8 @@ func NewConsumer(
 		clock:             clock,
 		buf:               make(chan *models.Event, 10_000),
 		sequencerShutdown: make(chan chan struct{}),
+		replayCtx:         replayCtx,
+		replayCancel:      replayCancel,
 
 		sequenced: eventsSequencedCounter.WithLabelValues(socketURL),
 		persisted: eventsPersistedCounter.WithLabelValues(socketURL),
@@ -391,5 +404,26 @@ func (c *Consumer) Shutdown() {
 		c.logger.Warn("sequencer shutdown timed out")
 	case <-shutdown:
 		c.logger.Info("sequencer shutdown complete")
+	}
+
+	// Signal in-flight ReplayEvents callers (e.g. HandleSubscribe replay
+	// goroutines) to stop and wait for them to release their pebble
+	// iterators. This must complete before the caller closes the DBs,
+	// otherwise iterator operations can dereference freed sstable readers
+	// and panic with a nil pointer dereference.
+	c.replayCancel()
+
+	replaysDone := make(chan struct{})
+	go func() {
+		c.replays.Wait()
+		close(replaysDone)
+	}()
+
+	replayTimeout := time.After(10 * time.Second)
+	select {
+	case <-replayTimeout:
+		c.logger.Warn("replay shutdown timed out, in-flight replays may still hold pebble iterators")
+	case <-replaysDone:
+		c.logger.Info("replay shutdown complete")
 	}
 }

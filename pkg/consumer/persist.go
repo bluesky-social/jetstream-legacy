@@ -152,6 +152,26 @@ func (c *Consumer) ReplayEvents(ctx context.Context, compressed bool, cursor int
 	ctx, span := tracer.Start(ctx, "ReplayEvents")
 	defer span.End()
 
+	// Register with the consumer so Shutdown can wait for this iterator
+	// to be released before the underlying pebble DBs are closed. The
+	// Add must happen before checking replayCtx so Shutdown's cancel +
+	// Wait sequence cannot miss us: if Shutdown has already cancelled,
+	// we observe Done and bail out without opening an iterator.
+	c.replays.Add(1)
+	defer c.replays.Done()
+
+	select {
+	case <-c.replayCtx.Done():
+		return 0, c.replayCtx.Err()
+	default:
+	}
+
+	// Cancel iteration if either the caller's context is cancelled or
+	// the consumer is shutting down, so blocking pebble calls unwind
+	// promptly during shutdown.
+	ctx, cancel := mergeCancel(ctx, c.replayCtx)
+	defer cancel()
+
 	// Limit the playback rate to avoid thrashing the host when replaying events
 	// with very specific filters
 	limiter := rate.NewLimiter(rate.Limit(playbackRateLimit), int(playbackRateLimit))
@@ -219,4 +239,25 @@ func (c *Consumer) ReplayEvents(ctx context.Context, compressed bool, cursor int
 	}
 
 	return lastSeq, nil
+}
+
+// mergeCancel returns a derived context that is cancelled when either
+// parent is cancelled. The returned cancel func must be called to
+// release the watcher goroutine.
+func mergeCancel(a, b context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(a)
+	stop := make(chan struct{})
+	var once sync.Once
+	done := func() {
+		once.Do(func() { close(stop) })
+		cancel()
+	}
+	go func() {
+		select {
+		case <-b.Done():
+			cancel()
+		case <-stop:
+		}
+	}()
+	return ctx, done
 }
