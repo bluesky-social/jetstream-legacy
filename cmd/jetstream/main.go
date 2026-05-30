@@ -89,6 +89,12 @@ func main() {
 			EnvVars: []string{"JETSTREAM_MAX_SUB_RATE"},
 		},
 		&cli.Int64Flag{
+			Name:    "sub-outbox-size",
+			Usage:   "channel depth (event count) per subscriber",
+			Value:   50_000,
+			EnvVars: []string{"JETSTREAM_SUB_OUTBOX_SIZE"},
+		},
+		&cli.Int64Flag{
 			Name:    "override-relay-cursor",
 			Usage:   "override cursor to start from, if not set will start from the last cursor in the database, if no cursor in the database will start from live",
 			Value:   -1,
@@ -124,7 +130,7 @@ func Jetstream(cctx *cli.Context) error {
 		return fmt.Errorf("failed to parse ws-url: %w", err)
 	}
 
-	s, err := server.NewServer(cctx.Float64("max-sub-rate"))
+	s, err := server.NewServer(cctx.Float64("max-sub-rate"), cctx.Int64("sub-outbox-size"))
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
 	}
@@ -314,12 +320,13 @@ func Jetstream(cctx *cli.Context) error {
 		ctx := context.Background()
 		ctx, cancel := context.WithCancel(ctx)
 		go func() {
-			err = events.HandleRepoStream(ctx, con, scheduler)
+			logger := log.With("source", "repo_stream")
+			err = events.HandleRepoStream(ctx, con, scheduler, logger)
 			if !errors.Is(err, context.Canceled) {
-				log.Info("HandleRepoStream returned unexpectedly, killing jetstream", "error", err)
+				logger.Info("HandleRepoStream returned unexpectedly, killing jetstream", "error", err)
 				close(eventsKill)
 			} else {
-				log.Info("HandleRepoStream closed on context cancel")
+				logger.Info("HandleRepoStream closed on context cancel")
 			}
 			close(repoStreamShutdown)
 		}()

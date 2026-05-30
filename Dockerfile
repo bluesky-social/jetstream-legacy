@@ -1,5 +1,5 @@
 # Stage 1: Build the Go binary
-FROM golang:1.23 AS builder
+FROM golang:1.26.1 AS builder
 
 # Create a directory for the application
 WORKDIR /app
