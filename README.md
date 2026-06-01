@@ -78,11 +78,12 @@ $ websocat "ws://localhost:6008/subscribe?wantedCollections=app.bsky.feed.post&w
 
 ### Example events:
 
-Jetstream events have 3 `kinds`s (so far):
+Jetstream events have 4 `kinds`s (so far):
 
 - `commit`: a Commit to a repo which involves either a create, update, or delete of a record
 - `identity`: an Identity update for a DID which indicates that you may want to purge an identity cache and revalidate the DID doc and handle
 - `account`: an Account event that indicates a change in account status i.e. from `active` to `deactivated`, or to `takendown` if the PDS has taken down the repo.
+- `sync`: a Sync event asserts the current status of an account's repository. This may be a confirmation or clarification of the state (if nothing changed), or may reset the repository to a new state. New in [Sync v1.1](https://docs.bsky.app/blog/relay-sync-updates)
 
 Jetstream Commits have 3 `operations`:
 
@@ -160,6 +161,15 @@ Jetstream Commits have 3 `operations`:
     "seq": 1409753013,
     "time": "2024-09-05T06:11:04.870Z"
   }
+}
+```
+### An account with a sync event
+```json
+{
+  "did": "did:plc:vc7f4oafdgxsihk4cry2xpze",
+  "rev": "3mnazp6ivcr2t",
+  "seq": 30550561275,
+  "time": "2026-06-01T21:27:28.798Z"
 }
 ```
 
