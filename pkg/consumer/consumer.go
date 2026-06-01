@@ -177,6 +177,28 @@ func (c *Consumer) HandleStreamEvent(ctx context.Context, xe *events.XRPCStreamE
 		lastEvtProcessedAtGauge.WithLabelValues(c.SocketURL).Set(float64(now.UnixNano()))
 		lastEvtCreatedEvtProcessedGapGauge.WithLabelValues(c.SocketURL).Set(float64(now.Sub(t).Seconds()))
 		lastSeqGauge.WithLabelValues(c.SocketURL).Set(float64(xe.RepoAccount.Seq))
+	case xe.RepoSync != nil:
+		eventsProcessedCounter.WithLabelValues("sync", c.SocketURL).Inc()
+		now := time.Now()
+		c.Progress.Update(xe.RepoSync.Seq, now)
+		t, err := time.Parse(time.RFC3339, xe.RepoSync.Time)
+		if err != nil {
+			c.logger.Error("error parsing time", "error", err)
+			return nil
+		}
+
+		xe.RepoSync.Blocks = nil
+		// Emit sync update
+		e := &models.Event{
+			Did:  xe.RepoSync.Did,
+			Kind: models.EventKindSync,
+			Sync: xe.RepoSync,
+		}
+		c.buf <- e
+		lastEvtCreatedAtGauge.WithLabelValues(c.SocketURL).Set(float64(t.UnixNano()))
+		lastEvtProcessedAtGauge.WithLabelValues(c.SocketURL).Set(float64(now.UnixNano()))
+		lastEvtCreatedEvtProcessedGapGauge.WithLabelValues(c.SocketURL).Set(float64(now.Sub(t).Seconds()))
+		lastSeqGauge.WithLabelValues(c.SocketURL).Set(float64(xe.RepoSync.Seq))
 	case xe.Error != nil:
 		eventsProcessedCounter.WithLabelValues("error", c.SocketURL).Inc()
 		return fmt.Errorf("error from firehose: %s", xe.Error.Message)

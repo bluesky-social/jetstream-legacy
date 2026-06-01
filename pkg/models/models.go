@@ -18,6 +18,7 @@ type Event struct {
 	Commit   *Commit                                 `json:"commit,omitempty"`
 	Account  *comatproto.SyncSubscribeRepos_Account  `json:"account,omitempty"`
 	Identity *comatproto.SyncSubscribeRepos_Identity `json:"identity,omitempty"`
+	Sync     *comatproto.SyncSubscribeRepos_Sync     `json:"sync,omitempty"`
 }
 
 type Commit struct {
@@ -33,6 +34,7 @@ var (
 	EventKindCommit   = "commit"
 	EventKindAccount  = "account"
 	EventKindIdentity = "identity"
+	EventKindSync     = "sync"
 
 	CommitOperationCreate = "create"
 	CommitOperationUpdate = "update"
